@@ -1,0 +1,559 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={{ $(\"Build Gemini Request Body\").item.json.apiKey }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "key",
+              "value": "={{ $(\"Build Gemini Request Body\").item.json.apiKey }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $(\"Build Gemini Request Body\").item.json.geminiRequestBody }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -224,
+        -464
+      ],
+      "id": "d8fdbed6-bf50-4c25-b37c-a063f470b6ee",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json;\n\n// Safety check\nif (!data.documents || !Array.isArray(data.documents) || data.documents.length === 0) {\n  throw new Error(\"No documents found. Check Aggregate Attachments node. It must output documents[0].base64.\");\n}\n\nconst GOOGLE_SHEET_COLUMNS = [\n  \"Referral ID\", \"Received Date\", \"Referral Source\", \"Sender Email/Fax\", \"Referral Type\", \"Priority\",\n  \"Patient Name\", \"DOB\", \"Age\", \"Gender\", \"Primary Phone\", \"Secondary Phone\", \"Guardian/Primary Contact\",\n  \"Guardian Relationship\", \"Guardian Phone 1\", \"Guardian Phone 2\", \"Email\", \"Street Address\", \"City\",\n  \"State\", \"ZIP\", \"County\", \"Service Location\", \"Within Service Area\", \"Primary Insurance\", \"Insurance Type\",\n  \"Member ID\", \"Group #\", \"Eligibility Status\", \"Prior Auth Required\", \"Insurance Portal\",\n  \"Secondary Insurance\", \"Secondary Member ID\", \"Primary Diagnosis\", \"Secondary Diagnoses\",\n  \"ICD-10 Codes\", \"Hospital\", \"Admission Date\", \"Discharge Date\", \"Homebound\", \"Reason Homebound\",\n  \"Fall Risk\", \"Cognitive Status\", \"Allergies\", \"Medication Complexity\", \"Current Medications\",\n  \"Height\", \"Weight\", \"Blood Pressure\", \"Heart Rate\", \"Temperature\", \"Oxygen Saturation\", \"Pain Score\",\n  \"RN Ordered\", \"PT Ordered\", \"OT Ordered\", \"ST Ordered\", \"MSW Ordered\", \"HHA Ordered\", \"Visit Frequency\",\n  \"Wound Care\", \"IV Therapy\", \"Special Orders\", \"Physician\", \"Physician Phone\", \"Physician Fax\",\n  \"Signed HH Order\", \"Face-to-Face\", \"Missing Documents\", \"Ready for Intake\",\n  \"Recommended Next Action\", \"AI Clinical Summary\", \"AI Confidence %\", \"Notes\"\n];\n\nconst emptyRow = {};\nfor (const col of GOOGLE_SHEET_COLUMNS) {\n  emptyRow[col] = \"\";\n}\n\nconst prompt = `\nYou are an expert Home Health Referral Intake Coordinator.\n\nRead the email metadata and all attached referral documents.\nReturn ONE JSON object ready to append into Google Sheets.\n\nYou must think like a human intake coordinator, not a simple text extractor.\n\nRules:\n- Read every page and every attachment.\n- Combine information from all documents.\n- Field names may vary.\n- DOB, Date of Birth, Birth Date, Patient DOB all mean DOB.\n- Policy Number, Member ID, Subscriber ID, Insurance ID, MBI, Policy ID all mean Member ID.\n- Skilled Nursing means RN Ordered = Yes.\n- Physical Therapy means PT Ordered = Yes.\n- Occupational Therapy means OT Ordered = Yes.\n- Speech Therapy means ST Ordered = Yes.\n- Medical Social Worker means MSW Ordered = Yes.\n- Home Health Aide means HHA Ordered = Yes.\n- Wound care checked or mentioned means Wound Care = Yes.\n- IV, infusion, or tube feeding means IV Therapy = Yes.\n- Do not hallucinate.\n- If missing, return \"\".\n- Return ONLY valid JSON.\n- No markdown.\n- No explanation.\n- Do not nest objects.\n- Do not create new keys.\n- Every key below must exist exactly once.\n\nGoogle Sheet columns:\n${GOOGLE_SHEET_COLUMNS.join(\"\\n\")}\n\nReturn JSON exactly using this structure:\n${JSON.stringify(emptyRow, null, 2)}\n\nImportant field rules:\n- Referral ID: leave blank.\n- Received Date: use email received date if available, format YYYY-MM-DD HH:MM:SS.\n- Referral Source: referring company, facility, hospital, clinic, or sender organization.\n- Sender Email/Fax: use sender email from metadata.\n- Referral Type: Home Health, Hospice, Palliative, or Unknown.\n- Priority: STAT, Urgent, or Routine. If no urgency, use Routine.\n- Patient Name: combine first and last name.\n- DOB: format YYYY-MM-DD.\n- Primary Insurance: insurance company/carrier.\n- Member ID: policy number, member ID, subscriber ID, MBI, or insurance ID.\n- Hospital: facility name if patient is inpatient/discharging from facility.\n- Discharge Date: planned discharge date if present.\n- Physician: primary healthcare provider, ordering physician, or referring provider.\n- Signed HH Order: Present, Missing, or Incomplete.\n- Face-to-Face: Present, Missing, or Incomplete.\n- Missing Documents: list missing critical items separated by semicolon.\n- Ready for Intake: Yes only if critical intake data is sufficient, otherwise No.\n- Recommended Next Action: give next operational action.\n- AI Clinical Summary: short professional summary.\n- AI Confidence %: number from 0 to 100.\n- Notes: useful extraction notes.\n\nEmail metadata:\nSender Email: ${data.sender_email || \"\"}\nSubject: ${data.subject || \"\"}\nReceived Date: ${data.received_date || \"\"}\nSnippet: ${data.snippet || \"\"}\nAttachment Count: ${data.attachment_count || 0}\n`;\n\nconst parts = [{ text: prompt }];\n\nfor (const doc of data.documents) {\n  if (!doc.base64) continue;\n\n  parts.push({\n    inline_data: {\n      mime_type: doc.mimeType || \"application/pdf\",\n      data: doc.base64\n    }\n  });\n}\n\n// Second safety check: must include prompt + at least one attachment\nif (parts.length < 2) {\n  throw new Error(\"Documents exist, but no base64 attachment was added to Gemini parts. Check documents[0].base64.\");\n}\n\nreturn {\n  json: {\n    apiKey: \"PUT YOUR API KEY HERE\",\n    gmail_message_id: data.gmail_message_id || \"\",\n    sender_email: data.sender_email || \"\",\n    subject: data.subject || \"\",\n    received_date: data.received_date || \"\",\n    attachment_count: data.attachment_count || 0,\n    parts_count: parts.length,\n    geminiRequestBody: {\n      contents: [\n        {\n          role: \"user\",\n          parts\n        }\n      ],\n      generationConfig: {\n        temperature: 0,\n        responseMimeType: \"application/json\"\n      }\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        -464
+      ],
+      "id": "310321fd-cedc-4ec5-bd5d-0fa2f50c9bd5",
+      "name": "Build Gemini Request Body"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const inputData = $input.item.json;\n\nlet rawText = \"\";\n\nif (inputData.candidates?.[0]?.content?.parts?.[0]?.text) {\n  rawText = inputData.candidates[0].content.parts[0].text;\n} else if (inputData.text) {\n  rawText = inputData.text;\n}\n\nlet row = {};\n\ntry {\n  row = JSON.parse(\n    rawText\n      .replace(/```json/g, \"\")\n      .replace(/```/g, \"\")\n      .trim()\n  );\n} catch (e) {\n  row = {};\n}\n\nfunction clean(value) {\n  if (value === null || value === undefined) return \"\";\n  return String(value).trim();\n}\n\nfunction pick(...values) {\n  for (const value of values) {\n    const cleaned = clean(value);\n    if (cleaned) return cleaned;\n  }\n  return \"\";\n}\n\nconst output = {\n  \"Patient Name\": (() => {\n  const first = pick(\n    row[\"First Name\"],\n    row[\"Patient First Name\"],\n    row[\"FirstName\"]\n  );\n\n  const last = pick(\n    row[\"Last Name\"],\n    row[\"Patient Last Name\"],\n    row[\"LastName\"]\n  );\n\n  if (first || last) {\n    return `${first} ${last}`.trim();\n  }\n\n  return pick(\n    row[\"Patient Name\"],\n    row[\"patient_name\"],\n    row[\"Name\"]\n  );\n})(),\n\n  \"Gender\": pick(\n    row[\"Gender\"],\n    row[\"Sex\"]\n  ),\n\n  \"Date of Birth\": pick(\n    row[\"Date of Birth\"],\n    row[\"DOB\"],\n    row[\"dob\"],\n    row[\"Birth Date\"]\n  ),\n\n  \"SSN\": pick(\n    row[\"SSN\"],\n    row[\"Social Security Number\"]\n  ),\n\n  \"Home Address\": pick(\n    row[\"Home Address\"],\n    row[\"Address\"],\n    row[\"Street Address\"]\n  ),\n\n  \"City\": pick(\n    row[\"City\"]\n  ),\n\n  \"State\": pick(\n    row[\"State\"]\n  ),\n\n  \"Zip\": pick(\n    row[\"Zip\"],\n    row[\"ZIP\"],\n    row[\"Zip Code\"],\n    row[\"Postal Code\"]\n  ),\n\n  \"Primary Phone Number\": pick(\n    row[\"Primary Phone Number\"],\n    row[\"Primary Phone\"],\n    row[\"Phone\"],\n    row[\"Phone Number\"]\n  ),\n\n  \"Insurance Company\": pick(\n    row[\"Insurance Company\"],\n    row[\"Primary Insurance\"],\n    row[\"Insurance\"]\n  ),\n\n  \"MBI/Policy Number\": pick(\n    row[\"MBI/Policy Number\"],\n    row[\"Policy Number\"],\n    row[\"Member ID\"],\n    row[\"Subscriber ID\"],\n    row[\"Insurance ID\"],\n    row[\"MBI\"]\n  ),\n\n  \"Referred By - Name\": pick(\n    row[\"Referred By - Name\"],\n    row[\"Referred By\"],\n    row[\"Referral Contact Name\"],\n    row[\"Referring Provider\"]\n  ),\n\n  \"Referred By - Phone\": pick(\n    row[\"Referred By - Phone\"],\n    row[\"Referral Phone\"],\n    row[\"Referring Provider Phone\"]\n  ),\n\n  \"Referred By - Company/Facility\": pick(\n    row[\"Referred By - Company/Facility\"],\n    row[\"Referral Source\"],\n    row[\"Facility\"],\n    row[\"Company\"],\n    row[\"Clinic\"],\n    row[\"Hospital\"]\n  ),\n\n  \"Services Needed\": pick(\n    row[\"Services Needed\"],\n    row[\"Requested Services\"],\n    row[\"Orders\"],\n    row[\"Special Orders\"]\n  ),\n\n  \"Currently Inpatient (Y/N)\": pick(\n    row[\"Currently Inpatient (Y/N)\"],\n    row[\"Currently Inpatient\"],\n    row[\"Inpatient\"]\n  ),\n\n  \"Planned Discharge Date\": pick(\n    row[\"Planned Discharge Date\"],\n    row[\"Discharge Date\"],\n    row[\"Planned discharge date\"]\n  ),\n\n  \"Wound Care (Y/N)\": pick(\n    row[\"Wound Care (Y/N)\"],\n    row[\"Wound Care\"]\n  ),\n\n  \"IV/Tube Feeding (Y/N)\": pick(\n    row[\"IV/Tube Feeding (Y/N)\"],\n    row[\"IV Therapy\"],\n    row[\"Tube Feeding\"],\n    row[\"IV/Tube Feeding\"]\n  ),\n\n  \"Catheter (Y/N)\": pick(\n    row[\"Catheter (Y/N)\"],\n    row[\"Catheter\"]\n  ),\n\n  \"Labs Required (Y/N)\": pick(\n    row[\"Labs Required (Y/N)\"],\n    row[\"Labs\"],\n    row[\"Labs Required\"]\n  ),\n\n  \"Patient/Caregiver Can Assist w/ Treatments (Y/N)\": pick(\n    row[\"Patient/Caregiver Can Assist w/ Treatments (Y/N)\"],\n    row[\"Caregiver Can Assist\"],\n    row[\"Patient Can Assist\"],\n    row[\"Treatment Assistance\"]\n  ),\n\n  \"Health Condition Summary\": pick(\n    row[\"Health Condition Summary\"],\n    row[\"AI Clinical Summary\"],\n    row[\"Summary\"],\n    row[\"Reason\"],\n    row[\"Comments\"]\n  )\n};\n\nreturn {\n  json: output\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        -464
+      ],
+      "id": "a27aa4cb-957d-4135-97a7-999689d73bc1",
+      "name": "Format Google Sheet Row"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/1QVH_S5_cr84V9ttWtB4gbIRHllGNyb1CdazZvic0nX0/edit?gid=0#gid=0",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1QVH_S5_cr84V9ttWtB4gbIRHllGNyb1CdazZvic0nX0/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Patient Name ": "={{ $json[\"Patient Name\"] }}",
+            "Gender": "={{ $json[\"Gender\"] }}",
+            "Date of Birth": "={{ $json[\"Date of Birth\"] }}",
+            "SSN": "={{ $json[\"SSN\"] }}",
+            "Home Address": "={{ $json[\"Home Address\"] }}",
+            "City": "={{ $json[\"City\"] }}",
+            "State": "={{ $json[\"State\"] }}",
+            "Zip": "={{ $json[\"Zip\"] }}",
+            "Primary Phone Number": "={{ $json[\"Primary Phone Number\"] }}",
+            "Insurance Company": "={{ $json[\"Insurance Company\"] }}",
+            "MBI/Policy Number": "={{ $json[\"MBI/Policy Number\"] }}",
+            "Referred By - Name": "={{ $json[\"Referred By - Name\"] }}",
+            "Referred By - Phone": "={{ $json[\"Referred By - Phone\"] }}",
+            "Referred By - Company/Facility": "={{ $json[\"Referred By - Company/Facility\"] }}",
+            "Services Needed": "={{ $json[\"Services Needed\"] }}",
+            "Currently Inpatient (Y/N)": "={{ $json[\"Currently Inpatient (Y/N)\"] }}",
+            "Planned Discharge Date": "={{ $json[\"Planned Discharge Date\"] }}",
+            "Wound Care (Y/N)": "={{ $json[\"Wound Care (Y/N)\"] }}",
+            "IV/Tube Feeding (Y/N)": "={{ $json[\"IV/Tube Feeding (Y/N)\"] }}",
+            "Catheter (Y/N)": "={{ $json[\"Catheter (Y/N)\"] }}",
+            "Labs Required (Y/N)": "={{ $json[\"Labs Required (Y/N)\"] }}",
+            "Patient/Caregiver Can Assist w/ Treatments (Y/N)": "={{ $json[\"Patient/Caregiver Can Assist w/ Treatments (Y/N)\"] }}",
+            "Health Condition Summary": "={{ $json[\"Health Condition Summary\"] }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Patient Name ",
+              "displayName": "Patient Name ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Gender",
+              "displayName": "Gender",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Date of Birth",
+              "displayName": "Date of Birth",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "SSN",
+              "displayName": "SSN",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Home Address",
+              "displayName": "Home Address",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "City",
+              "displayName": "City",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "State",
+              "displayName": "State",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Zip",
+              "displayName": "Zip",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Primary Phone Number",
+              "displayName": "Primary Phone Number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Insurance Company",
+              "displayName": "Insurance Company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "MBI/Policy Number",
+              "displayName": "MBI/Policy Number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Referred By - Name",
+              "displayName": "Referred By - Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Referred By - Phone",
+              "displayName": "Referred By - Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Referred By - Company/Facility",
+              "displayName": "Referred By - Company/Facility",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Services Needed",
+              "displayName": "Services Needed",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Currently Inpatient (Y/N)",
+              "displayName": "Currently Inpatient (Y/N)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Planned Discharge Date",
+              "displayName": "Planned Discharge Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Wound Care (Y/N)",
+              "displayName": "Wound Care (Y/N)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "IV/Tube Feeding (Y/N)",
+              "displayName": "IV/Tube Feeding (Y/N)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Catheter (Y/N)",
+              "displayName": "Catheter (Y/N)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Labs Required (Y/N)",
+              "displayName": "Labs Required (Y/N)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Patient/Caregiver Can Assist w/ Treatments (Y/N)",
+              "displayName": "Patient/Caregiver Can Assist w/ Treatments (Y/N)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Health Condition Summary",
+              "displayName": "Health Condition Summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        224,
+        -464
+      ],
+      "id": "0d712642-f853-49b8-9be4-318fb002db9a",
+      "name": "Append row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "lftzuR5noGB09J3H",
+          "name": "Google Sheets OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "includeSpamTrash": true,
+          "labelIds": [],
+          "q": "(category:primary OR in:spam) -category:social -category:promotions",
+          "readStatus": "both"
+        },
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -1344,
+        -464
+      ],
+      "id": "90fbea87-a34a-4b8b-90dd-5018ba72119e",
+      "name": "Gmail Trigger",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "J7ZtgwUeerJoHDcV",
+          "name": "Gmail OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const item = $input.item;\nconst binary = item.binary || {};\n\nconst attachmentKeys = Object.keys(binary);\n\nconst subject = item.json.Subject || item.json.subject || \"\";\nconst from = item.json.From || item.json.from || \"\";\nconst snippet = item.json.snippet || \"\";\nconst text = item.json.text || \"\";\nconst textAsHtml = item.json.textAsHtml || \"\";\n\nconst has_attachments = attachmentKeys.length > 0;\n\nconst attachment_details = attachmentKeys.map((key) => {\n  const file = binary[key];\n\n  return {\n    key,\n    fileName: file.fileName || \"\",\n    fileExtension: file.fileExtension || \"\",\n    mimeType: file.mimeType || \"\",\n    fileSize: file.fileSize || \"\",\n  };\n});\n\nconst referralKeywords = [\n  \"referral\",\n  \"home health\",\n  \"patient\",\n  \"intake\",\n  \"soc\",\n  \"start of care\",\n  \"face to face\",\n  \"physician order\",\n  \"clinical\",\n  \"insurance\",\n  \"medicare\",\n  \"dob\",\n  \"diagnosis\",\n  \"home care\"\n];\n\nconst combinedText = `${subject} ${snippet} ${text} ${textAsHtml}`.toLowerCase();\n\nconst fileNameText = attachment_details\n  .map(a => a.fileName)\n  .join(\" \")\n  .toLowerCase();\n\nconst is_referral =\n  referralKeywords.some(keyword => combinedText.includes(keyword)) ||\n  referralKeywords.some(keyword => fileNameText.includes(keyword)) ||\n  has_attachments;\n\nconst should_process = has_attachments && is_referral;\n\nreturn {\n  json: {\n    ...item.json,\n    from,\n    subject,\n    has_attachments,\n    attachment_count: attachmentKeys.length,\n    attachment_keys: attachmentKeys,\n    attachment_details,\n    is_referral,\n    should_process,\n  },\n  binary\n};"
+      },
+      "id": "b32db5cc-ebab-42f5-82d5-662399f33837",
+      "name": "Check Referral Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1120,
+        -464
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "should-process-check",
+              "leftValue": "={{ $json.should_process }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9d04c380-3df4-49d6-b4b9-45896431ab72",
+      "name": "Should Process?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -896,
+        -464
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const binary = $input.item.binary || {};\nconst json = $input.item.json || {};\n\nconst documents = [];\n\nfor (const key of Object.keys(binary)) {\n  const file = binary[key];\n\n  if (file) {\n    const buffer = await this.helpers.getBinaryDataBuffer(0, key);\n\n    documents.push({\n      fileName: file.fileName || key,\n      mimeType: file.mimeType || \"application/pdf\",\n      base64: buffer.toString(\"base64\")\n    });\n  }\n}\n\nreturn {\n  json: {\n    gmail_message_id: json.id || json.messageId || \"\",\n    sender_email: json.from?.text || json.from || \"\",\n    subject: json.subject || \"\",\n    snippet: json.snippet || \"\",\n    received_date: json.date || json.internalDate || new Date().toISOString(),\n    attachment_count: documents.length,\n    documents\n  }\n};"
+      },
+      "id": "4a0eedb2-dffd-4efe-8607-356a38c93f36",
+      "name": "Aggregate Attachments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -656,
+        -464
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Build Gemini Request Body": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Format Google Sheet Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Google Sheet Row": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Check Referral Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet": {
+      "main": [
+        []
+      ]
+    },
+    "Check Referral Email": {
+      "main": [
+        [
+          {
+            "node": "Should Process?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Process?": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Attachments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Attachments": {
+      "main": [
+        [
+          {
+            "node": "Build Gemini Request Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "d95dfd3b-fb0c-4da5-9066-bd96ac6a30ed",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "7dcfa8067928dfea98add69c17b24e2c9781588eb8b2595facc84ef870242a13"
+  },
+  "nodeGroups": [],
+  "id": "hLMqJHSRWgzgY6JG",
+  "tags": []
+}
